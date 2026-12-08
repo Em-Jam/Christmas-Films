@@ -64,8 +64,13 @@ p{margin:0}
 .tonight h2{margin:4px 0 8px}
 .tonight .why{font-size:.92rem;color:var(--frost-dim);margin-top:8px}
 .tonight .acts{grid-column:1/-1;display:flex;gap:10px}
-.tonight.done{grid-template-columns:72px 1fr}
-.tonight.done .poster{width:72px}
+.tonight.done{grid-template-columns:auto 1fr;align-items:center}
+.covers{position:relative;display:flex;align-items:flex-end}
+.covers .poster{width:72px;aspect-ratio:2/3;border-radius:var(--r-s);box-shadow:0 0 0 2px var(--fir)}
+.covers .poster + .poster{margin-left:-38px}
+.covers .c1{transform:rotate(4deg) translateY(-2px)} .covers .c2{transform:rotate(8deg) translateY(-4px)}
+.covers .c0{z-index:3} .covers .c1{z-index:2} .covers .c2{z-index:1}
+.covers .more{position:absolute;right:-6px;bottom:-6px;z-index:4;background:var(--gold);color:#2a1d05;font-weight:700;font-size:.8rem;border-radius:999px;padding:2px 8px}
 .btn{min-height:48px;padding:0 18px;border-radius:999px;border:1px solid var(--fir-2);background:transparent;font-weight:700}
 .btn.primary{background:var(--gold);border-color:var(--gold);color:#2a1d05}
 .btn.red{background:var(--red);border-color:var(--red);color:#fff}
@@ -151,12 +156,13 @@ nav.tabs a[aria-current="page"]{color:var(--gold)}
 /* sheet */
 .scrim{position:fixed;inset:0;z-index:50;background:rgba(3,14,14,.6);display:none}
 .scrim.open{display:block}
-.sheet{position:fixed;left:0;right:0;bottom:0;z-index:51;max-height:92vh;overflow:auto;background:var(--night);border-top-left-radius:var(--r-l);border-top-right-radius:var(--r-l);border-top:1px solid var(--fir-2);transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);padding-bottom:calc(20px + var(--safe-b))}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:51;max-height:80vh;max-height:calc(100svh - max(var(--safe-t), 24px) - 56px);overflow:auto;background:var(--night);border-top-left-radius:var(--r-l);border-top-right-radius:var(--r-l);border-top:1px solid var(--fir-2);transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);padding-bottom:calc(20px + var(--safe-b))}
 .sheet.open{transform:none}
 .sheet .wrap{padding-top:10px}
-.sheetbar{position:sticky;top:0;z-index:3;display:flex;justify-content:center;align-items:center;height:44px;margin:-10px -18px 8px;background:var(--night)}
+.sheetbar{position:sticky;top:0;z-index:3;display:flex;justify-content:center;align-items:center;height:56px;margin:-10px -18px 8px;background:var(--night);touch-action:none}
 .sheet .grab{width:44px;height:5px;border-radius:9px;background:var(--fir-2)}
-.sheetbar .close{position:absolute;right:14px;top:4px}
+.sheetbar .close{position:absolute;right:12px;top:6px;width:44px;height:44px;background:var(--fir);border-color:var(--fir)}
+.sheetbar .close svg{width:16px;height:16px}
 .sheet .head{display:grid;grid-template-columns:110px 1fr;gap:16px;align-items:start}
 .sheet .head .poster{width:110px;aspect-ratio:2/3;border-radius:var(--r-m)}
 .sheet .blk{margin-top:22px}
@@ -552,10 +558,14 @@ function renderTonight(){
   const pick = first ? first.films[0] : null;
   let hero = "";
   if (watchedToday.length){
-    const f = watchedToday[watchedToday.length-1];
-    hero += `<div class="tonight done open-door">${posterHTML(f.poster, f.title, "w185")}
-      <div><p class="date">Watched tonight</p><h3 style="margin-top:4px">${esc(f.title)}</h3>
-      <div class="meta" style="margin-top:8px">${tierPill(f.tier)}</div></div></div>`;
+    const n = watchedToday.length, latest = [...watchedToday].reverse(), shown = latest.slice(0, 3);
+    const one = n === 1;
+    hero += `<button class="tonight done open-door" ${one ? `data-open="${latest[0].id}"` : `data-action="watchedToday"`} aria-label="${one ? "" : `See the ${n} films you watched today`}" style="border:0;width:100%;text-align:left;color:inherit">
+      <span class="covers">${shown.map((f, i) => posterHTML(f.poster, f.title, "w185", "c" + i)).join("")}${n > 3 ? `<span class="more">+${n - 3}</span>` : ""}</span>
+      <div><p class="date">${one ? "Watched today" : `Watched today: ${n} films`}</p>
+      <h3 style="margin-top:4px">${one ? esc(latest[0].title) : esc(shown.map(f => f.title).join(", ")) + (n > 3 ? ` and ${n - 3} more` : "")}</h3>
+      ${one ? `<div class="meta" style="margin-top:8px">${tierPill(latest[0].tier)}</div>` : ""}
+      <p class="small muted" style="margin-top:8px">${one ? "Wrong date? Tap to edit the watch history." : "Tap to see the list, or to fix a wrong date."}</p></div></button>`;
   }
   if (pick){
     const isTonight = first.date === t;
@@ -973,7 +983,9 @@ function drawLogFilm(){
       <button class="btn" data-action="lgRateOnly">${f ? "Save rating only" : "Add to my films without logging a watch"}</button></div>`, "Log a watch");
 }
 function saveLog(logIt){
-  const c = sheetCtx; let f = c.filmId ? byId(c.filmId) : null; let isNew = false;
+  const c = sheetCtx;
+  const picked = document.getElementById("lgDate");
+  if (picked && /^\d{4}-\d\d-\d\d$/.test(picked.value)) c.date = picked.value; let f = c.filmId ? byId(c.filmId) : null; let isNew = false;
   if (!f){
     const m = c.movie; if (!m || !m.title) return toast("Still loading film details. Try again in a moment.");
     f = {id:"t" + m.id, title:m.title, tier:c.tier, service:c.service || "Other", watches:[], tmdbId:null, poster:null, year:null, genres:[], overview:"", notes:"", searchQuery:m.title, searchYear:null};
@@ -1046,6 +1058,13 @@ document.addEventListener("click", async e => {
   switch (d.action){
     case "settings": return openSettings();
     case "openLog": return openLog();
+    case "watchedToday": {
+      const t = today(), list = data.films.filter(f => f.watches.includes(t)).reverse();
+      sheetCtx = {kind:"day"};
+      return openSheet(`<h2>Watched today</h2>
+        <p class="muted small" style="margin-top:6px">${list.length} films on ${fmt(t, {weekday:"long", day:"numeric", month:"long"})}. Tap one to change its rating or fix the date.</p>
+        <div class="list" style="margin-top:8px">${list.map(rowHTML).join("")}</div>`, "Watched today");
+    }
     case "logBack": { const bk = sheetCtx.back; openLog(); if (bk){ sheetCtx.q = bk.q; sheetCtx.tmdb = bk.tmdb; const i = document.getElementById("logQ"); i.value = bk.q; drawLogResults(); } return; }
     case "lgToday": sheetCtx.date = today(); return drawLogFilm();
     case "lgSave": return saveLog(true);
@@ -1116,6 +1135,8 @@ document.addEventListener("input", e => {
   if (e.target.id === "notes" && sheetCtx && sheetCtx.kind === "film"){ const f = byId(sheetCtx.id); f.notes = e.target.value; data.updatedAt = new Date().toISOString(); store.set("cfc.data", data); schedulePush(); }
 });
 document.addEventListener("change", e => {
+  if (e.target.id === "lgDate" && sheetCtx && sheetCtx.kind === "logfilm" && e.target.value){ sheetCtx.date = e.target.value; drawLogFilm(); }
+  if (e.target.id === "watchDate" && sheetCtx && e.target.value){ sheetCtx.logDate = e.target.value; sheetCtx.logYear = seasonOf(e.target.value); }
   if (e.target.id === "seasonStart"){ data.seasonStart = e.target.value; touch(); render(); }
   if (e.target.id === "importFile" && e.target.files[0]){
     e.target.files[0].text().then(t => {
@@ -1137,6 +1158,13 @@ document.addEventListener("submit", async e => {
 });
 document.getElementById("scrim").onclick = closeSheet;
 document.getElementById("sheetClose").onclick = closeSheet;
+(() => {
+  const bar = document.querySelector(".sheetbar"), sh = document.getElementById("sheet");
+  let y0 = null, dy = 0;
+  bar.addEventListener("touchstart", e => { y0 = e.touches[0].clientY; dy = 0; sh.style.transition = "none"; }, {passive:true});
+  bar.addEventListener("touchmove", e => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); sh.style.transform = `translateY(${dy}px)`; }, {passive:true});
+  bar.addEventListener("touchend", () => { sh.style.transition = ""; sh.style.transform = ""; if (dy > 80) closeSheet(); y0 = null; });
+})();
 document.getElementById("settingsBtn").onclick = openSettings;
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && secrets.ghToken) syncNow(); });
