@@ -103,6 +103,8 @@ p{margin:0}
 .door .num{position:absolute;left:0;top:0;z-index:2;font-family:var(--serif);font-size:1.25rem;line-height:1;padding:6px 8px 8px 7px;background:var(--night);border-bottom-right-radius:var(--r-s);color:var(--frost)}
 .door .num small{display:block;font-family:var(--sans);font-size:.62rem;color:var(--frost-dim);margin-top:2px}
 .door .stack{position:absolute;right:5px;bottom:5px;z-index:2;background:var(--night);border-radius:999px;font-size:.72rem;font-weight:700;padding:1px 7px}
+.door .pin{position:absolute;right:5px;top:5px;z-index:2;width:22px;height:22px;border-radius:50%;background:var(--gold);color:#2a1d05;display:grid;place-items:center}
+.door .pin svg{width:13px;height:13px}
 .door .band{position:absolute;left:0;right:0;bottom:0;height:5px;background:var(--c);z-index:2}
 .door.xmas-day{outline:2px solid var(--gold);outline-offset:-2px}
 .door.xmas-day .num{background:var(--gold);color:#2a1d05}
@@ -298,6 +300,15 @@ function rankWithinTier(a, b){
   if (la !== lb) return la < lb ? -1 : 1;
   return a.title.localeCompare(b.title);
 }
+const PER_NIGHT = 2;
+function pinDateIn(f, start, end){
+  if (!f.pinDay) return null;
+  const y = +start.slice(0,4);
+  for (const yy of [y, y + 1]){ const d = `${yy}-${f.pinDay}`; if (d >= start && d <= end && !isNaN(parse(d))) return d; }
+  return null;
+}
+const pinLabel = md => { const n = {"12-24":"Christmas Eve","12-25":"Christmas Day","12-31":"New Year's Eve"}[md]; return n || fmt(`2000-${md}`, {day:"numeric", month:"long"}); };
+const isPinnedOn = (f, date) => f.pinDay && date.slice(5) === f.pinDay;
 function buildPlan(service = ui.service){
   const t = today(), s = season(t);
   let pool, order, start, end;
@@ -306,22 +317,32 @@ function buildPlan(service = ui.service){
   } else {
     order = PLAN_ORDER; start = s.mode === "before" ? s.start : t; end = s.end;
   }
-  pool = data.films.filter(f => order.includes(f.tier) && !watchedThisSeason(f, s.year) && (!service || f.service === service));
+  const days = Math.max(1, diffDays(start, end) + 1);
+  const slots = Array.from({length:days}, (_, i) => ({date:addDays(start, i), films:[]}));
+  // Set nights: a film with a pinDay (e.g. "12-24") goes on that night every year.
+  const pinned = new Set();
+  for (const f of data.films){
+    const d = pinDateIn(f, start, end);
+    if (!d || watchedThisSeason(f, s.year) || (service && f.service !== service)) continue;
+    slots[diffDays(start, d)].films.push(f); pinned.add(f.id);
+  }
+  pool = data.films.filter(f => !pinned.has(f.id) && order.includes(f.tier) && !watchedThisSeason(f, s.year) && (!service || f.service === service));
   const skipToday = f => data.skips[f.id] === t;
   pool.sort((a,b) => (order.indexOf(a.tier) - order.indexOf(b.tier)) || rankWithinTier(a,b));
   // films skipped tonight move to the back of their tier
   pool.sort((a,b) => (order.indexOf(a.tier) - order.indexOf(b.tier)) || (skipToday(a) - skipToday(b)));
-  const days = Math.max(1, diffDays(start, end) + 1);
-  // Running out of nights? Keep the best films (max 2 a night) and drop the lowest tiers first.
-  const capacity = days * 2;
+  // Each night holds up to 2 films; a set-night film uses one of that night's places.
+  const seats = [];
+  slots.forEach((sl, i) => { for (let k = sl.films.length; k < PER_NIGHT; k++) seats.push(i); });
+  // Running out of nights? Keep the best films and drop the lowest tiers first.
+  const capacity = seats.length;
   let dropped = 0;
   if (pool.length > capacity){
     dropped = pool.length - capacity;
     pool = pool.slice(dropped);
   }
-  const slots = Array.from({length:days}, (_, i) => ({date:addDays(start, i), films:[]}));
   const n = pool.length;
-  pool.forEach((f, i) => { slots[Math.min(days-1, Math.floor(i * days / n))].films.push(f); });
+  pool.forEach((f, i) => { slots[seats[Math.floor(i * seats.length / n)]].films.push(f); });
   return {season:s, start, end, days, slots, pool, dropped};
 }
 
@@ -508,6 +529,7 @@ function posterHTML(path, title, size = "w342", cls = ""){
 }
 const tierPill = id => `<span class="tier" style="--c:${TIER[id].c}">${esc(TIER[id].name)}</span>`;
 const svcPill = s => s ? `<span class="svc">${esc(s)}</span>` : "";
+const STAR = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.6 5.6 6 .7-4.5 4.1 1.2 6-5.3-3-5.3 3 1.2-6L3.4 8.8l6-.7z"/></svg>`;
 const check = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>`;
 const cross = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 function watchedLine(f){
@@ -575,9 +597,9 @@ function renderTonight(){
       <button class="pp" data-open="${pick.id}" aria-label="Details for ${esc(pick.title)}">${posterHTML(pick.poster, pick.title)}</button>
       <div><p class="date">${esc(label)}</p><h2>${esc(pick.title)}</h2>
         <div class="meta">${tierPill(pick.tier)} ${svcPill(pick.service)}</div>
-        <p class="why">${esc(WHY[pick.tier] || "")}</p></div>
+        <p class="why">${esc(pick.pinDay ? `Set for ${pinLabel(pick.pinDay)} every year.` : (WHY[pick.tier] || ""))}</p></div>
       <div class="acts"><button class="btn primary grow" data-watch="${pick.id}">Mark as watched</button>
-        <button class="btn" data-skip="${pick.id}">Not tonight</button></div></article>`;
+        ${isTonight && isPinnedOn(pick, t) ? "" : `<button class="btn" data-skip="${pick.id}">Not tonight</button>`}</div></article>`;
   } else if (!watchedToday.length){
     hero = `<div class="empty-state"><h3>${s.mode === "after" ? "Winter films all watched" : "Everything's watched this season"}</h3>
       <p class="muted" style="margin-top:6px">${ui.service ? "Nothing left on " + esc(ui.service) + ". Try another service." : "Find a new film to add to the list."}</p>
@@ -608,12 +630,12 @@ function door(sl){
   if (!f) return `<div class="door empty ${xmas ? "xmas-day" : ""}" aria-label="${fmt(sl.date)}: free night">${num}</div>`;
   const label = `${fmt(sl.date)}: ${sl.films.map(x => x.title).join(", ")}`;
   return `<button class="door ${xmas ? "xmas-day" : ""}" style="--c:${TIER[f.tier].c}" ${sl.films.length > 1 ? `data-day="${sl.date}"` : `data-open="${f.id}"`} aria-label="${esc(label)}">
-    ${posterHTML(f.poster, f.title, "w185")}${num}${sl.films.length > 1 ? `<span class="stack">+${sl.films.length-1}</span>` : ""}<span class="band"></span></button>`;
+    ${posterHTML(f.poster, f.title, "w185")}${num}${sl.films.length > 1 ? `<span class="stack">+${sl.films.length-1}</span>` : ""}${sl.films.some(x => isPinnedOn(x, sl.date)) ? `<span class="pin" title="Set night">${STAR}</span>` : ""}<span class="band"></span></button>`;
 }
 function rowHTML(f){
   const done = watchedThisSeason(f);
   return `<button class="row" data-open="${f.id}">${posterHTML(f.poster, f.title, "w92")}
-    <span><span class="t">${esc(f.title)}</span><span class="s" style="display:block">${f.year ? f.year + ", " : ""}${esc(f.service || "")}. ${esc(watchedLine(f))}</span></span>
+    <span><span class="t">${esc(f.title)}</span><span class="s" style="display:block">${f.year ? f.year + ", " : ""}${esc(f.service || "")}. ${esc(watchedLine(f))}${f.pinDay ? `. Every ${esc(pinLabel(f.pinDay))}` : ""}</span></span>
     ${done ? `<span class="tick" title="Watched this season">${check}</span>` : "<span></span>"}</button>`;
 }
 
@@ -763,6 +785,17 @@ function openFilm(id, opts = {}){
     if (el && sheetCtx && sheetCtx.id === id) el.textContent = list.length ? "Streaming in the UK on " + list.join(", ") + "." : "TMDB doesn't list a UK streaming service for this one right now.";
   }).catch(() => {});
 }
+const pinYear = md => md < "07-01" ? season().year + 1 : season().year;
+function pinClash(f){
+  const others = data.films.filter(x => x !== f && x.pinDay === f.pinDay);
+  return others.length ? `, with ${others.map(x => x.title).join(" and ")}` : "";
+}
+function setPin(f, md){
+  const prev = f.pinDay || "";
+  if (md) f.pinDay = md; else delete f.pinDay;
+  touch(); render();
+  toast(md ? `${f.title} set for ${pinLabel(md)}` : `${f.title} has no set night`, () => { if (prev) f.pinDay = prev; else delete f.pinDay; touch(); render(); });
+}
 const seasonsFor = f => [...new Set(f.watches.map(seasonOf))].sort((a,b) => b - a);
 function drawFilm(){
   const f = byId(sheetCtx.id); if (!f) return closeSheet();
@@ -777,6 +810,13 @@ function drawFilm(){
       `<button class="choice" data-settier="${t.id}" aria-pressed="${f.tier === t.id}"><span class="dot" style="--c:${t.c}"></span>${esc(t.name)}</button>`).join("")}</div></div>
     <div class="blk"><h3>Where you watch it</h3><div class="choices">${SERVICES.map(s =>
       `<button class="choice" data-setsvc="${esc(s)}" aria-pressed="${f.service === s}">${esc(s)}</button>`).join("")}</div></div>
+    <div class="blk"><h3>Set night</h3>
+      <p class="muted small" style="margin-bottom:10px">Always plan this film for the same night each year. It takes one of that night's two places.</p>
+      <div class="choices">${[["", "No set night"], ["12-24", "Christmas Eve"], ["12-25", "Christmas Day"], ["12-31", "New Year's Eve"]].map(([md, lab]) =>
+        `<button class="choice" data-pin="${md || "none"}" aria-pressed="${(f.pinDay || "") === md}">${lab}</button>`).join("")}</div>
+      <div class="inline" style="margin-top:10px"><label for="pinDate" class="small" style="font-weight:700">Or pick a night</label>
+        <input type="date" id="pinDate" value="${f.pinDay ? pinYear(f.pinDay) + "-" + f.pinDay : ""}" min="${season().year}-11-01" max="${season().year + 1}-01-06" style="min-height:44px;border-radius:var(--r-m);border:1px solid var(--fir-2);background:var(--fir);padding:0 12px"></div>
+      ${f.pinDay ? `<p class="small" style="margin-top:8px;color:var(--gold)">Planned for ${esc(pinLabel(f.pinDay))} every year${pinClash(f)}.</p>` : ""}</div>
     <div class="blk"><h3>Log a watch</h3>
       <div class="choices" role="group" aria-label="Which season">${[cur, cur-1, cur-2].map(y =>
         `<button class="choice" data-logyear="${y}" aria-pressed="${sheetCtx.logYear === y}">${y === cur ? "This season" : y}</button>`).join("")}</div>
@@ -1048,6 +1088,7 @@ document.addEventListener("click", async e => {
     sheetCtx.logDate = y === season().year ? today() : `${y}-12-15`;
     return drawFilm();
   }
+  if (d.pin) return setPin(byId(sheetCtx.id), d.pin === "none" ? "" : d.pin);
   if (d.logpick) return openLogFilm({filmId:d.logpick});
   if (d.logtmdb) return openLogFilm({tmdbId:+d.logtmdb});
   if (d.lgtier){ sheetCtx.tier = d.lgtier; return drawLogFilm(); }
@@ -1135,6 +1176,7 @@ document.addEventListener("input", e => {
   if (e.target.id === "notes" && sheetCtx && sheetCtx.kind === "film"){ const f = byId(sheetCtx.id); f.notes = e.target.value; data.updatedAt = new Date().toISOString(); store.set("cfc.data", data); schedulePush(); }
 });
 document.addEventListener("change", e => {
+  if (e.target.id === "pinDate" && sheetCtx && sheetCtx.kind === "film"){ setPin(byId(sheetCtx.id), e.target.value ? e.target.value.slice(5) : ""); }
   if (e.target.id === "lgDate" && sheetCtx && sheetCtx.kind === "logfilm" && e.target.value){ sheetCtx.date = e.target.value; drawLogFilm(); }
   if (e.target.id === "watchDate" && sheetCtx && e.target.value){ sheetCtx.logDate = e.target.value; sheetCtx.logYear = seasonOf(e.target.value); }
   if (e.target.id === "seasonStart"){ data.seasonStart = e.target.value; touch(); render(); }
